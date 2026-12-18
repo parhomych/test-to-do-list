@@ -1,6 +1,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalizeDayRecord } from '../src/day-storage.mjs';
+import { changeDay, MIGRATION_KEY, openDayStore, normalizeDayRecord, readDay } from '../src/day-storage.mjs';
+
+function createMemoryDatabase(initial = {}) {
+  const records = new Map(Object.entries(initial));
+  let activeTx;
+  const objectStore = {
+    get(key) {
+      const request = {};
+      queueMicrotask(() => {
+        if (activeTx?.aborted) return;
+        request.result = records.get(key);
+        request.onsuccess?.();
+        queueMicrotask(() => activeTx?.oncomplete?.());
+      });
+      return request;
+    },
+    put(record) { if (!activeTx?.aborted) records.set(record.date, structuredClone(record)); },
+    delete(key) { if (!activeTx?.aborted) records.delete(key); },
+  };
+  const db = {
+    records,
+    transaction() {
+      const tx = {
+        aborted: false,
+        objectStore: () => objectStore,
+        abort() {
+          tx.aborted = true;
+          queueMicrotask(() => tx.onabort?.());
+        },
+      };
+      activeTx = tx;
+      return tx;
+    },
+  };
+  return db;
+}
 
 test('normalizes a canonical day record and its ordered task fields', () => {
   assert.deepEqual(normalizeDayRecord({
@@ -23,4 +58,122 @@ test('rejects invalid day keys and malformed day task records', () => {
       { id: 'a', text: 'Two', completed: true },
     ] },
   ]) assert.throws(() => normalizeDayRecord(record));
+});
+
+test('readDay returns an empty list for a missing day and corrupt-data for a malformed day', async () => {
+  const db = createMemoryDatabase();
+  assert.deepEqual(await readDay(db, '2026-12-18'), { tasks: [], warning: null });
+
+  db.records.set('2026-12-18', { date: '2026-12-18', tasks: [{ id: 'bad', text: '', completed: false }] });
+  assert.deepEqual(await readDay(db, '2026-12-18'), { tasks: [], warning: 'corrupt-data' });
+});
+
+test('changeDay atomically adds, toggles, reverses, and removes tasks', async () => {
+  const db = createMemoryDatabase();
+
+  assert.deepEqual(await changeDay(db, '2026-12-18', {
+    type: 'add', task: { id: 'a', text: 'First', completed: false },
+  }), { tasks: [{ id: 'a', text: 'First', completed: false }], warning: null });
+
+  assert.deepEqual(await changeDay(db, '2026-12-18', {
+    type: 'set-completed', id: 'a', completed: true,
+  }), { tasks: [{ id: 'a', text: 'First', completed: true }], warning: null });
+
+  assert.deepEqual(await changeDay(db, '2026-12-18', {
+    type: 'set-completed', id: 'a', completed: false,
+  }), { tasks: [{ id: 'a', text: 'First', completed: false }], warning: null });
+
+  assert.deepEqual(await changeDay(db, '2026-12-18', {
+    type: 'remove', id: 'a',
+  }), { tasks: [], warning: null });
+  assert.equal(db.records.has('2026-12-18'), false);
+});
+
+test('changeDay no-ops do not write duplicate IDs or unchanged completion', async () => {
+  const db = createMemoryDatabase({
+    '2026-12-18': { date: '2026-12-18', tasks: [{ id: 'a', text: 'First', completed: true }] },
+  });
+
+  assert.deepEqual(await changeDay(db, '2026-12-18', {
+    type: 'add', task: { id: 'a', text: 'Duplicate', completed: false },
+  }), { tasks: [{ id: 'a', text: 'First', completed: true }], warning: null });
+
+  assert.deepEqual(await changeDay(db, '2026-12-18', {
+    type: 'set-completed', id: 'a', completed: true,
+  }), { tasks: [{ id: 'a', text: 'First', completed: true }], warning: null });
+
+  assert.deepEqual(await changeDay(db, '2026-12-18', {
+    type: 'remove', id: 'missing',
+  }), { tasks: [{ id: 'a', text: 'First', completed: true }], warning: null });
+});
+
+test('openDayStore rechecks the day store before migration commit', async () => {
+  const openingDate = '2026-12-18';
+  const records = new Map();
+  const meta = new Map();
+
+  const db = {
+    objectStoreNames: { contains: () => true },
+    transaction(names) {
+      const isReadWrite = Array.isArray(names);
+      if (isReadWrite && records.size === 0) {
+        records.set(openingDate, { date: openingDate, tasks: [{ id: 'other-tab', text: 'Another tab', completed: false }] });
+      }
+      const tx = {
+        abort() { queueMicrotask(() => tx.onabort?.()); },
+        objectStore(name) {
+          if (name === 'meta') return {
+            get() {
+              const request = {};
+              queueMicrotask(() => { request.result = meta.get(MIGRATION_KEY); request.onsuccess?.(); });
+              return request;
+            },
+            put(record) { meta.set(record.key, record); },
+          };
+          return {
+            count() {
+              const request = {};
+              queueMicrotask(() => {
+                if (!isReadWrite) {
+                  request.result = 0;
+                } else {
+                  request.result = records.size;
+                }
+                request.onsuccess?.();
+              });
+              return request;
+            },
+            put(record) { records.set(record.date, structuredClone(record)); },
+          };
+        },
+      };
+      if (isReadWrite) queueMicrotask(() => queueMicrotask(() => queueMicrotask(() => queueMicrotask(() => tx.oncomplete?.()))));
+      else queueMicrotask(() => tx.oncomplete?.());
+      return tx;
+    },
+  };
+
+  const request = {};
+  const factory = { open() { queueMicrotask(() => request.onsuccess?.()); return request; } };
+  Object.defineProperty(request, 'result', { value: db });
+
+  await openDayStore({
+    getIndexedDB: () => factory,
+    getLegacyStorage: () => ({ getItem: () => JSON.stringify({ version: 1, tasks: [{ id: 'legacy', text: 'Legacy', completed: false }] }) }),
+    openedDate: openingDate,
+  });
+
+  assert.equal(records.get(openingDate).tasks[0].id, 'other-tab');
+  assert.equal(meta.get(MIGRATION_KEY).source, 'existing');
+});
+
+test('changeDay never overwrites or deletes a corrupt day record', async () => {
+  const db = createMemoryDatabase({
+    '2026-12-18': { date: '2026-12-18', tasks: [{ id: 'bad', text: '', completed: false }] },
+  });
+
+  assert.deepEqual(await changeDay(db, '2026-12-18', {
+    type: 'add', task: { id: 'a', text: 'New', completed: false },
+  }), { tasks: null, warning: 'corrupt-data' });
+  assert.equal(db.records.get('2026-12-18').tasks[0].text, '');
 });

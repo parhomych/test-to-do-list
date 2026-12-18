@@ -43,19 +43,39 @@ export function openDayStore({ getIndexedDB = () => globalThis.indexedDB, getLeg
       if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE, { keyPath: 'key' });
     };
     request.onerror = () => reject(request.error || new Error('Could not open IndexedDB.'));
-    request.onsuccess = async () => {
+    request.onsuccess = () => {
       const db = request.result;
-      try {
-        const marker = await new Promise((done) => { const tx = db.transaction(META_STORE, 'readonly'); const r = tx.objectStore(META_STORE).get(MIGRATION_KEY); r.onsuccess = () => done(r.result); r.onerror = () => done(null); });
-        const count = await new Promise((done) => { const tx = db.transaction(DAY_STORE, 'readonly'); const r = tx.objectStore(DAY_STORE).count(); r.onsuccess = () => done(r.result); r.onerror = () => done(1); });
-        if (!marker && count === 0 && openedDate) {
-          let legacy = null; let legacyWarning = null;
-          try { const raw = getLegacyStorage()?.getItem(STORAGE_KEY); const parsed = raw === null ? { tasks: [] } : JSON.parse(raw); legacy = parsed.tasks?.length ? normalizeTaskArray(parsed.tasks) : []; } catch { legacyWarning = 'corrupt-data'; }
-          if (!legacyWarning) await new Promise((done) => { const tx = db.transaction([DAY_STORE, META_STORE], 'readwrite'); if (legacy.length) tx.objectStore(DAY_STORE).put({ date: openedDate, tasks: legacy }); tx.objectStore(META_STORE).put({ key: MIGRATION_KEY, status: 'completed', source: legacy.length ? 'legacy' : 'empty' }); tx.oncomplete = done; tx.onabort = done; });
-          if (legacyWarning) { resolve({ db, fallbackDay: null, warning: legacyWarning }); return; }
-        }
-        resolve({ db, fallbackDay: null, warning: null });
-      } catch { resolve({ db, fallbackDay: null, warning: 'storage-unavailable' }); }
+      let tx;
+      try { tx = db.transaction([DAY_STORE, META_STORE], 'readwrite'); }
+      catch { resolve({ db, warning: 'storage-unavailable' }); return; }
+
+      let warning = null;
+      const markerRequest = tx.objectStore(META_STORE).get(MIGRATION_KEY);
+      markerRequest.onerror = () => { warning = 'storage-unavailable'; tx.abort(); };
+      markerRequest.onsuccess = () => {
+        if (markerRequest.result) return;
+        const countRequest = tx.objectStore(DAY_STORE).count();
+        countRequest.onerror = () => { warning = 'storage-unavailable'; tx.abort(); };
+        countRequest.onsuccess = () => {
+          if (countRequest.result !== 0) {
+            tx.objectStore(META_STORE).put({ key: MIGRATION_KEY, status: 'completed', source: 'existing' });
+            return;
+          }
+          if (!openedDate) {
+            tx.objectStore(META_STORE).put({ key: MIGRATION_KEY, status: 'completed', source: 'empty' });
+            return;
+          }
+          try {
+            const raw = getLegacyStorage()?.getItem(STORAGE_KEY);
+            const parsed = raw === null ? { tasks: [] } : JSON.parse(raw);
+            const legacy = parsed.tasks?.length ? normalizeTaskArray(parsed.tasks) : [];
+            if (legacy.length) tx.objectStore(DAY_STORE).put({ date: openedDate, tasks: legacy });
+            tx.objectStore(META_STORE).put({ key: MIGRATION_KEY, status: 'completed', source: legacy.length ? 'legacy' : 'empty' });
+          } catch { warning = 'corrupt-data'; tx.abort(); }
+        };
+      };
+      tx.oncomplete = () => resolve({ db, warning });
+      tx.onabort = tx.onerror = () => resolve({ db, warning: warning || 'storage-unavailable' });
     };
   });
 }
@@ -113,12 +133,13 @@ export function changeDay(db, dateKey, change) {
         try { current = normalizeDayRecord(request.result).tasks; }
         catch { warning = 'corrupt-data'; tx.abort(); return; }
       }
+      try { result = applyChange(current, change); }
+      catch { warning = 'corrupt-data'; tx.abort(); return; }
+      if (result === current) return;
       try {
-        result = applyChange(current, change);
-        if (result === current) return;
         if (result.length) store.put({ date: dateKey, tasks: result });
         else store.delete(dateKey);
-      } catch { warning = 'corrupt-data'; tx.abort(); }
+      } catch { warning = 'storage-unavailable'; tx.abort(); }
     };
     request.onerror = () => { warning = 'storage-unavailable'; };
     tx.oncomplete = () => resolve({ tasks: result ?? [], warning: null });

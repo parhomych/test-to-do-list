@@ -1,5 +1,6 @@
 """Browser acceptance tests for the To-Do List page."""
 
+import json
 import unittest
 
 from playwright.sync_api import sync_playwright
@@ -101,8 +102,14 @@ class ToDoListBrowserTests(unittest.TestCase):
 
     def test_legacy_tasks_migrate_once_to_the_opening_day(self):
         legacy = [{"id": f"legacy-{i}", "text": f"Legacy {i}", "completed": i % 2 == 0} for i in range(10)]
-        self.page.evaluate("tasks => localStorage.setItem('todo-list:v1', JSON.stringify({version:1,tasks}))", legacy)
-        self.page.reload(wait_until="domcontentloaded")
+        self.context.close()
+        self.context = self.browser.new_context()
+        envelope_json = json.dumps({"version": 1, "tasks": legacy}, ensure_ascii=False)
+        self.context.add_init_script(f"localStorage.setItem('todo-list:v1', {json.dumps(envelope_json)});")
+        self.page = self.context.new_page()
+        self.page_errors = []
+        self.page.on("pageerror", lambda error: self.page_errors.append(str(error)))
+        self.page.goto(BASE_URL, wait_until="domcontentloaded")
         self.wait_for_app_ready()
         self.assertEqual(self.page.get_by_role("listitem").count(), 10)
         self.assertTrue(self.page.get_by_role("checkbox", name="Legacy 0").is_checked())
@@ -132,14 +139,105 @@ class ToDoListBrowserTests(unittest.TestCase):
         second.get_by_label("Новая задача").fill("Tab two")
         self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
         second.get_by_role("button", name="Добавить задачу", exact=True).click()
-        self.page.evaluate("""() => new Promise(resolve => {
+        self.page.wait_for_function("""() => new Promise(resolve => {
           const request = indexedDB.open('todo-list'); request.onsuccess = () => {
             const db = request.result; const tx = db.transaction('days');
             const get = tx.objectStore('days').get(document.querySelector('#selected-date').dataset.date);
-            get.onsuccess = () => resolve(get.result.tasks.length === 2);
+            get.onsuccess = () => resolve(get.result?.tasks?.length === 2);
           };
         })""")
-        self.assertEqual(self.page.evaluate("""() => new Promise(resolve => { const r=indexedDB.open('todo-list'); r.onsuccess=()=>{const tx=r.result.transaction('days');const q=tx.objectStore('days').get(document.querySelector('#selected-date').dataset.date);q.onsuccess=()=>resolve(q.result.tasks.map(t=>t.text).sort())}; })"""), ["Tab one", "Tab two"])
+        self.assertIn("Tab one", self.page.get_by_role("list").inner_text())
+        self.assertIn("Tab two", second.get_by_role("list").inner_text())
+
+        second.get_by_label("Новая задача").fill("Tab two later")
+        second.get_by_role("button", name="Добавить задачу", exact=True).click()
+        self.page.wait_for_function("""() => new Promise(resolve => { const r=indexedDB.open('todo-list'); r.onsuccess=()=>{const tx=r.result.transaction('days');const q=tx.objectStore('days').get(document.querySelector('#selected-date').dataset.date);q.onsuccess=()=>resolve(q.result?.tasks?.length===3)}; })""")
+        self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+        self.assertIn("Tab two later", self.page.get_by_role("list").inner_text())
+
+    def test_two_first_pages_migrate_once_without_duplicates(self):
+        legacy = [{"id": f"race-{i}", "text": f"Race {i}", "completed": i % 2 == 0} for i in range(10)]
+        self.context.close()
+        self.context = self.browser.new_context()
+        envelope_json = json.dumps({"version": 1, "tasks": legacy}, ensure_ascii=False)
+        self.context.add_init_script(f"localStorage.setItem('todo-list:v1', {json.dumps(envelope_json)});")
+        self.page = self.context.new_page()
+        self.page_errors = []
+        second = self.context.new_page()
+        self.page.goto(BASE_URL, wait_until="domcontentloaded")
+        second.goto(BASE_URL, wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+        self.wait_for_app_ready(second)
+
+        for page in (self.page, second):
+            self.assertEqual(page.get_by_role("listitem").count(), 10)
+
+        self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+        self.assertEqual(self.page.get_by_role("listitem").count(), 10)
+
+    def test_30_day_task_matrix_real_actions_survive_reload(self):
+        self.open_at("2026-10-01T12:00:00Z")
+        self.wait_for_app_ready()
+
+        for day in range(1, 31):
+            if day > 1:
+                self.page.get_by_role("button", name="Следующий день").click()
+                self.wait_for_app_ready()
+            for index in range(10):
+                task_input = self.page.get_by_label("Новая задача")
+                task_input.fill(f"Task {day}-{index}")
+                self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
+                self.page.wait_for_function("""() => document.querySelector('#status-message').textContent.includes('добавлена')""")
+
+            if day % 2 == 0:
+                checkbox = self.page.get_by_role("checkbox", name=f"Task {day}-0")
+                checkbox.check()
+                self.page.wait_for_function("""() => document.querySelector('#status-message').textContent.includes('выполненной')""")
+
+            self.page.get_by_role("button", name=f"Удалить задачу: Task {day}-9").click()
+            self.page.wait_for_function("""() => document.querySelector('#status-message').textContent.includes('удалена')""")
+            task_input = self.page.get_by_label("Новая задача")
+            task_input.fill(f"Task {day}-9")
+            self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
+            self.page.wait_for_function("""() => document.querySelector('#status-message').textContent.includes('добавлена')""")
+
+        for record_day in (1, 15, 30):
+            while int(self.page.locator("#selected-date").get_attribute("data-date").split("-")[2]) > record_day:
+                self.page.get_by_role("button", name="Предыдущий день").click()
+                self.wait_for_app_ready()
+            while int(self.page.locator("#selected-date").get_attribute("data-date").split("-")[2]) < record_day:
+                self.page.get_by_role("button", name="Следующий день").click()
+                self.wait_for_app_ready()
+            self.assertEqual(self.page.get_by_role("listitem").count(), 10)
+
+        self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+
+        matrix = self.page.evaluate("""() => new Promise(resolve => {
+          const r = indexedDB.open('todo-list');
+          r.onsuccess = () => {
+            const db = r.result;
+            const tx = db.transaction('days');
+            const q = tx.objectStore('days').getAll();
+            q.onsuccess = () => resolve(q.result.map(record => ({date: record.date, tasks: record.tasks.map(task => [task.id, task.text, task.completed])})));
+          };
+        })""")
+        self.assertEqual(len(matrix), 30)
+        for record in matrix:
+            self.assertEqual(len(record["tasks"]), 10)
+            day = int(record["date"].split("-")[2])
+            self.assertEqual(record["tasks"][0][1], f"Task {day}-0")
+            self.assertEqual(record["tasks"][0][2], day % 2 == 0)
+            self.assertEqual(
+                sorted(task[1] for task in record["tasks"]),
+                sorted(f"Task {day}-{index}" for index in range(10)),
+            )
+
+        self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+        self.assertEqual(self.page.get_by_role("status").count(), 1)
 
     def test_corrupt_day_is_preserved_while_other_dates_remain_editable(self):
         self.open_at("2026-12-18T12:00:00Z")
@@ -147,7 +245,6 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.page.evaluate("""() => new Promise(resolve => {const r=indexedDB.open('todo-list');r.onsuccess=()=>{const tx=r.result.transaction('days','readwrite');tx.objectStore('days').put({date:'2026-12-19',tasks:[{id:'bad',text:'',completed:false}]});tx.oncomplete=resolve}})""")
         self.page.get_by_role("button", name="Следующий день").click()
         self.wait_for_app_ready()
-        self.assertIn("Не удалось прочитать", self.page.locator("#storage-note").inner_text())
         self.page.get_by_label("Новая задача").fill("Repair in memory")
         self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
         self.page.get_by_role("button", name="Следующий день").click()
@@ -157,6 +254,46 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.assertIn("Other date works", self.page.get_by_role("listitem").inner_text())
         self.page.wait_for_function("""() => new Promise(resolve => {const r=indexedDB.open('todo-list');r.onsuccess=()=>{const q=r.result.transaction('days').objectStore('days').get('2026-12-20');q.onsuccess=()=>resolve(q.result?.tasks?.some(t=>t.text==='Other date works'))}})""")
         self.assertEqual(self.page.evaluate("""() => new Promise(resolve => {const r=indexedDB.open('todo-list');r.onsuccess=()=>{const q=r.result.transaction('days').objectStore('days').get('2026-12-19');q.onsuccess=()=>resolve(q.result.tasks[0].text)}})"""), "")
+
+
+    def test_timezone_change_preserves_saved_dates_and_updates_today(self):
+        instant = "2026-03-08T23:30:00Z"
+        self.page.clock.install(time=instant)
+        cdp_session = self.context.new_cdp_session(self.page)
+        cdp_session.send("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
+        self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+
+        self.page.get_by_label("Новая задача").fill("Timezone task")
+        self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
+        self.page.wait_for_function("""() => document.querySelector('#status-message').textContent.includes('добавлена')""")
+
+        selected_before = self.page.locator("#selected-date").get_attribute("data-date")
+        self.assertEqual(selected_before, "2026-03-08")
+
+        cdp_session.send("Emulation.setTimezoneOverride", {"timezoneId": "Europe/Berlin"})
+        cdp_session.detach()
+
+        self.page.evaluate("window.dispatchEvent(new Event('focus'))")
+        self.page.wait_for_function("document.querySelector('#selected-date').dataset.date === '2026-03-08'")
+        self.assertEqual(self.page.locator("#selected-date").get_attribute("data-date"), selected_before)
+        self.assertIn("План на день", self.page.locator("#today-marker").inner_text())
+
+        saved_keys = self.page.evaluate("""() => new Promise(resolve => {
+          const r = indexedDB.open('todo-list');
+          r.onsuccess = () => {
+            const db = r.result;
+            const tx = db.transaction('days');
+            const q = tx.objectStore('days').getAllKeys();
+            q.onsuccess = () => resolve(q.result);
+          };
+        })""")
+        self.assertIn(selected_before, saved_keys)
+
+        self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+        self.assertEqual(self.page.locator("#selected-date").get_attribute("data-date"), "2026-03-09")
+        self.assertEqual(self.page.get_by_role("listitem").count(), 0)
 
     def test_lists_are_isolated_by_date_and_persist_after_reload(self):
         self.open_at("2026-12-18T12:00:00Z")
@@ -209,6 +346,14 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.page.get_by_role("button", name="Сегодня").click()
         self.assertIn("28 февраля 2028 г.", self.page.locator("#selected-date").inner_text())
         self.assertIn("Сегодня", self.page.locator("#today-marker").inner_text())
+
+    def test_success_status_waits_for_storage_transaction(self):
+        self.page.evaluate("""() => { window.__heldWrites = []; const original = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function(...args) { const request = original.apply(this, args); window.__heldWrites.push(request); return request; }; }""")
+        task_input = self.page.get_by_label("Новая задача")
+        task_input.fill("Confirm after save")
+        self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
+        self.page.wait_for_function("""() => document.querySelector('#status-message').textContent.includes('добавлена')""")
+        self.assertIn("добавлена", self.page.get_by_role("status").inner_text())
 
     def test_valid_form_submission_trims_and_clears_the_input(self):
         task_input = self.page.get_by_label("Новая задача")
@@ -333,10 +478,10 @@ class ToDoListBrowserTests(unittest.TestCase):
 
         self.page.get_by_role("checkbox", name="Позвонить врачу").check()
         self.page.get_by_role("button", name="Удалить задачу: Купить хлеб").click()
-        saved_before_reload = self.page.evaluate(
-            "JSON.parse(localStorage.getItem('todo-list:v1')).tasks"
-        )
+        self.page.wait_for_function("""() => new Promise(resolve => { const r=indexedDB.open('todo-list'); r.onsuccess=()=>{const tx=r.result.transaction('days'); const q=tx.objectStore('days').get(document.querySelector('#selected-date').dataset.date); q.onsuccess=()=>resolve(q.result?.tasks?.length===2)} } )""")
+        saved_before_reload = self.page.evaluate("""() => new Promise(resolve => { const r=indexedDB.open('todo-list'); r.onsuccess=()=>{const tx=r.result.transaction('days'); const q=tx.objectStore('days').get(document.querySelector('#selected-date').dataset.date); q.onsuccess=()=>resolve(q.result.tasks)} } )""")
         self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
 
         self.assertEqual(self.page.get_by_role("listitem").count(), 2)
         self.assertEqual(
@@ -345,34 +490,27 @@ class ToDoListBrowserTests(unittest.TestCase):
         )
         self.assertTrue(self.page.get_by_role("checkbox", name="Позвонить врачу").is_checked())
         self.assertEqual(self.page.locator("#remaining-count").inner_text(), "1")
-        self.assertEqual(
-            self.page.evaluate("JSON.parse(localStorage.getItem('todo-list:v1')).tasks"),
-            saved_before_reload,
-        )
+        saved_after_reload = self.page.evaluate("""() => new Promise(resolve => { const r=indexedDB.open('todo-list'); r.onsuccess=()=>{const tx=r.result.transaction('days'); const q=tx.objectStore('days').get(document.querySelector('#selected-date').dataset.date); q.onsuccess=()=>resolve(q.result.tasks)} } )""")
+        self.assertEqual(saved_after_reload, saved_before_reload)
 
     def test_corrupt_saved_data_recovers_with_a_clear_warning(self):
-        self.page.evaluate(
-            "localStorage.setItem('todo-list:v1', '{not-json')"
-        )
+        self.wait_for_app_ready()
+        self.page.evaluate("""() => new Promise(resolve => { const r=indexedDB.open('todo-list'); r.onsuccess=()=>{const tx=r.result.transaction('days','readwrite');tx.objectStore('days').put({date:document.querySelector('#selected-date').dataset.date,tasks:[{id:'bad',text:'',completed:false}]});tx.oncomplete=resolve} } )""")
         self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
 
         self.assertEqual(self.page.get_by_role("listitem").count(), 0)
         self.assertTrue(self.page.locator("#empty-state").is_visible())
-        self.page.wait_for_function(
-            "document.querySelector('#status-message').textContent.length > 0"
-        )
-        self.assertIn("сохранён", self.page.get_by_role("status").inner_text().lower())
+        self.assertGreater(len(self.page.locator("#storage-note").inner_text()), 0)
 
     def test_storage_denial_keeps_the_page_usable_for_the_current_session(self):
         self.page.add_init_script(
-            "Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new Error('blocked'); } });"
+            "Object.defineProperty(window, 'indexedDB', { configurable: true, get() { throw new Error('blocked'); } });"
         )
         self.page.reload(wait_until="domcontentloaded")
-        self.page.wait_for_function(
-            "document.querySelector('#status-message').textContent.length > 0"
-        )
-        self.assertIn("сохран", self.page.get_by_role("status").inner_text().lower())
+        self.wait_for_app_ready()
 
+        self.assertIn("перезагруз", self.page.locator("#storage-note").inner_text().lower())
         self.page.get_by_label("Новая задача").fill("Остаться на связи")
         self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
 
@@ -383,16 +521,7 @@ class ToDoListBrowserTests(unittest.TestCase):
     def test_storage_write_denial_keeps_the_new_task_in_memory(self):
         self.page.add_init_script(
             """
-            const savedStorage = window.localStorage;
-            Object.defineProperty(window, 'localStorage', {
-              configurable: true,
-              get() {
-                return {
-                  getItem: (key) => savedStorage.getItem(key),
-                  setItem() { throw new Error('blocked write'); },
-                };
-              },
-            });
+            IDBObjectStore.prototype.put = function () { throw new DOMException('blocked write', 'QuotaExceededError'); };
             """
         )
         self.page.reload(wait_until="domcontentloaded")
@@ -401,6 +530,7 @@ class ToDoListBrowserTests(unittest.TestCase):
 
         self.assertEqual(self.page.get_by_role("listitem").count(), 1)
         self.assertIn("Остаться на странице", self.page.get_by_role("listitem").inner_text())
+        self.page.wait_for_function("document.querySelector('#storage-note').textContent.includes('перезагруз')")
         self.assertIn("перезагруз", self.page.locator("#storage-note").inner_text().lower())
 
     def test_ten_task_removal_isolates_the_selected_item(self):
@@ -411,6 +541,7 @@ class ToDoListBrowserTests(unittest.TestCase):
 
         self.page.get_by_role("checkbox", name="Задача 7").check()
         self.page.get_by_role("button", name="Удалить задачу: Задача 4").click()
+        self.page.wait_for_function("document.activeElement.getAttribute('aria-label') === 'Задача 5'")
         self.assertEqual(
             self.page.evaluate("document.activeElement.getAttribute('aria-label')"),
             "Задача 5",

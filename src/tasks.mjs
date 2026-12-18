@@ -16,13 +16,3 @@ export function createTask(text, id) {
 export function countRemaining(tasks) {
   return tasks.reduce((count, task) => count + (task.completed ? 0 : 1), 0);
 }
-
-export function toggleTask(tasks, id) {
-  return tasks.map((task) =>
-    task.id === id ? { ...task, completed: !task.completed } : task,
-  );
-}
-
-export function removeTask(tasks, id) {
-  return tasks.filter((task) => task.id !== id);
-}
