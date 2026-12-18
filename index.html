@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Списки задач по дням</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="src/app.js"></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <aside class="day-rail" aria-label="Прогресс выбранного дня">
+        <div><span class="rail-mark" aria-hidden="true"></span><h1 id="day-title">Выбранный день</h1><p class="rail-intro">Ваши дела — в одном месте.</p></div>
+        <div class="remaining-block" aria-live="polite" aria-atomic="true"><span class="remaining-label">Осталось</span><p class="remaining-line"><strong id="remaining-count">0</strong><span id="remaining-word">задач</span></p></div>
+        <p id="storage-note" class="storage-note">Список хранится в этом браузере.</p>
+      </aside>
+      <main class="task-workspace">
+        <header class="workspace-header"><h2>Ваш список</h2><span id="selected-date" class="today-label" data-date></span><span id="today-marker" class="today-label">План на день</span></header>
+        <section class="day-navigation" aria-labelledby="day-navigation-title"><h3 id="day-navigation-title">Выбор дня</h3><div class="navigation-controls"><button id="previous-day" type="button">Предыдущий день</button><button id="next-day" type="button">Следующий день</button><button id="today-button" type="button">Сегодня</button></div><form id="date-form" novalidate><label for="date-input">Выбрать дату</label><input id="date-input" type="text" inputmode="numeric" placeholder="ГГГГ-ММ-ДД" aria-describedby="date-hint" /><button type="submit">Открыть дату</button></form><p id="date-hint" class="input-hint">Формат: ГГГГ-ММ-ДД</p></section>
+        <form id="task-form" aria-label="Добавить задачу" novalidate><label for="task-input">Новая задача</label><div class="form-controls"><input id="task-input" name="task" type="text" autocomplete="off" aria-describedby="task-hint" placeholder="Например, позвонить врачу" /><button type="submit" class="add-button"><span class="add-mark" aria-hidden="true">+</span><span>Добавить задачу</span></button></div><p id="task-hint" class="input-hint">До 200 символов. Нажмите Enter, чтобы добавить.</p></form>
+        <section class="list-section" aria-label="Текущие задачи"><ol id="task-list" aria-label="Список задач"></ol><p id="empty-state" class="empty-state">На эту дату пока нет задач. Добавьте первую.</p></section>
+        <p id="status-message" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
+      </main>
+    </div>
+  </body>
+</html>
