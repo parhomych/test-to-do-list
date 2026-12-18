@@ -13,7 +13,8 @@ function isTask(value) {
     value.text.length > 0 &&
     value.text.trim() === value.text &&
     Array.from(value.text).length <= MAX_TASK_LENGTH &&
-    typeof value.completed === 'boolean'
+    typeof value.completed === 'boolean' &&
+    (!Object.hasOwn(value, 'createdAt') || Number.isFinite(value.createdAt))
   );
 }
 
@@ -27,6 +28,8 @@ export function normalizeTaskArray(tasks) {
       throw new TypeError('Invalid or duplicate task.');
     }
     ids.add(task.id);
-    return { id: task.id, text: task.text.trim(), completed: task.completed };
+    const normalized = { id: task.id, text: task.text.trim(), completed: task.completed };
+    if (Object.hasOwn(task, 'createdAt')) normalized.createdAt = task.createdAt;
+    return normalized;
   });
 }

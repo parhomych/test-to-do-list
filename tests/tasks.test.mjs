@@ -10,12 +10,17 @@ test('task module exposes only helpers used by the current app', () => {
   assert.equal('removeTask' in tasksModule, false);
 });
 
-test('createTask trims text and creates an incomplete task with its stable ID', () => {
-  assert.deepEqual(createTask('  Позвонить врачу  ', 'task-1'), {
+test('createTask trims text and creates an incomplete task with its stable ID and timestamp', () => {
+  assert.deepEqual(createTask('  Позвонить врачу  ', 'task-1', 123), {
     id: 'task-1',
     text: 'Позвонить врачу',
     completed: false,
+    createdAt: 123,
   });
+});
+
+test('createTask supplies a finite timestamp by default', () => {
+  assert.equal(Number.isFinite(createTask('Task', 'task-1').createdAt), true);
 });
 
 test('createTask rejects blank and whitespace-only text', () => {

@@ -107,6 +107,43 @@ test('changeDay no-ops do not write duplicate IDs or unchanged completion', asyn
   }), { tasks: [{ id: 'a', text: 'First', completed: true }], warning: null });
 });
 
+test('changeDay renames while preserving metadata and no-ops unchanged or missing IDs', async () => {
+  const db = createMemoryDatabase({
+    '2026-12-18': { date: '2026-12-18', tasks: [{ id: 'a', text: 'First', completed: true, createdAt: 42 }] },
+  });
+  assert.deepEqual(await changeDay(db, '2026-12-18', { type: 'rename', id: 'a', text: ' Renamed ' }), {
+    tasks: [{ id: 'a', text: 'Renamed', completed: true, createdAt: 42 }], warning: null,
+  });
+  assert.deepEqual(await changeDay(db, '2026-12-18', { type: 'rename', id: 'a', text: 'Renamed' }), {
+    tasks: [{ id: 'a', text: 'Renamed', completed: true, createdAt: 42 }], warning: null,
+  });
+  assert.deepEqual(await changeDay(db, '2026-12-18', { type: 'rename', id: 'missing', text: 'Nope' }), {
+    tasks: [{ id: 'a', text: 'Renamed', completed: true, createdAt: 42 }], warning: null,
+  });
+  assert.deepEqual(await changeDay(db, '2026-12-18', { type: 'rename', id: 'a', text: ' ' }), {
+    tasks: null, warning: 'corrupt-data',
+  });
+});
+
+test('changeDay clears completed tasks, preserves active order, and deletes empty days', async () => {
+  const db = createMemoryDatabase({
+    '2026-12-18': { date: '2026-12-18', tasks: [
+      { id: 'a', text: 'Active 1', completed: false },
+      { id: 'b', text: 'Done', completed: true },
+      { id: 'c', text: 'Active 2', completed: false },
+    ] },
+    '2026-12-19': { date: '2026-12-19', tasks: [{ id: 'other', text: 'Other', completed: true }] },
+  });
+  assert.deepEqual(await changeDay(db, '2026-12-18', { type: 'clear-completed' }), {
+    tasks: [
+      { id: 'a', text: 'Active 1', completed: false },
+      { id: 'c', text: 'Active 2', completed: false },
+    ], warning: null,
+  });
+  assert.deepEqual(await changeDay(db, '2026-12-19', { type: 'clear-completed' }), { tasks: [], warning: null });
+  assert.equal(db.records.has('2026-12-19'), false);
+});
+
 test('openDayStore rechecks the day store before migration commit', async () => {
   const openingDate = '2026-12-18';
   const records = new Map();

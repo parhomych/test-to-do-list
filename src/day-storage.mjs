@@ -106,9 +106,15 @@ function applyChange(tasks, change) {
     const task = normalizeTaskArray([change.task])[0];
     return tasks.some((item) => item.id === task.id) ? tasks : [...tasks, task];
   }
+  if (change.type === 'clear-completed') return tasks.filter((task) => !task.completed);
   const index = tasks.findIndex((item) => item.id === change.id);
   if (index < 0) return tasks;
   if (change.type === 'remove') return tasks.filter((item) => item.id !== change.id);
+  if (change.type === 'rename') {
+    const [task] = normalizeTaskArray([{ ...tasks[index], text: change.text.trim() }]);
+    if (task.text === tasks[index].text) return tasks;
+    return tasks.map((item, i) => i === index ? task : item);
+  }
   if (change.type === 'set-completed' && typeof change.completed === 'boolean') {
     if (tasks[index].completed === change.completed) return tasks;
     return tasks.map((task, i) => i === index ? { ...task, completed: change.completed } : task);

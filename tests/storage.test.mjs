@@ -29,3 +29,15 @@ test('normalizeTaskArray accepts validated legacy tasks and rejects malformed ar
     [{ id: 'a', text: '😀'.repeat(201), completed: false }],
   ]) assert.throws(() => normalizeTaskArray(tasks));
 });
+
+test('normalizeTaskArray preserves missing and valid timestamps but rejects malformed present timestamps', () => {
+  assert.deepEqual(normalizeTaskArray([{ id: 'old', text: 'Old', completed: false }]), [
+    { id: 'old', text: 'Old', completed: false },
+  ]);
+  assert.deepEqual(normalizeTaskArray([{ id: 'new', text: 'New', completed: false, createdAt: 42 }]), [
+    { id: 'new', text: 'New', completed: false, createdAt: 42 },
+  ]);
+  for (const createdAt of [NaN, Infinity, '42', null]) {
+    assert.throws(() => normalizeTaskArray([{ id: 'bad', text: 'Bad', completed: false, createdAt }]));
+  }
+});
