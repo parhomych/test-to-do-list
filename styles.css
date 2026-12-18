@@ -1,3 +1,19 @@
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("assets/fonts/IBMPlexMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Oswald";
+  src: url("assets/fonts/Oswald-Variable.ttf") format("truetype");
+  font-weight: 200 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
   --paper: #efe7d6;
@@ -170,7 +186,7 @@ p, h1, h2, h3 { margin: 0; }
 .column-stamp { text-align: center; }
 .column-actions { text-align: right; }
 #task-list { position: relative; min-height: 80px; list-style: none; margin: 0; padding: 0; }
-.task-row { min-height: 52px; padding-block: 12px; border-bottom: 1px solid rgb(144 175 185 / 70%); }
+.task-row { min-height: 52px; padding-block: 12px; border-bottom: 1px solid rgb(144 175 185 / 70%); cursor: pointer; }
 .task-row.is-completed, .task-row:has(.task-checkbox:checked) { background: rgb(75 58 143 / 5%); }
 .task-row:hover, .task-row:focus-within { background: rgb(28 27 24 / 4%); }
 .task-number { align-self: start; padding-top: 5px; font-size: 11px; line-height: 1; color: rgb(85 81 74 / 80%); }
@@ -186,7 +202,7 @@ p, h1, h2, h3 { margin: 0; }
 .just-completed .checkmark .check-tick { animation: draw-check .28s ease-out both; }
 @keyframes draw-check { from { opacity: 0; stroke-dashoffset: 1; } to { opacity: 1; stroke-dashoffset: 0; } }
 .task-row.is-completed .task-text, .task-checkbox:checked ~ .task-text { color: rgb(28 27 24 / 70%); text-decoration: line-through; text-decoration-color: var(--rust); text-decoration-thickness: 1.5px; }
-.task-edit-input { min-width: 0; width: 100%; padding: 0 0 2px; border: 0; border-bottom: 1px dashed var(--rust); background: transparent; font-size: 15px; line-height: 1.375; }
+.task-edit-input { min-width: 0; width: 100%; padding: 0 0 2px; border: 0; border-bottom: 1px dashed var(--rust); background: transparent; font-size: 15px; line-height: 1.375; cursor: text; }
 .task-edit-input:focus-visible { outline: none; border-bottom: 2px solid var(--rust); }
 .task-stamp { grid-column: 3; justify-self: center; }
 .task-stamp:not(:empty), .task-stamp .stamp {
@@ -240,52 +256,6 @@ p, h1, h2, h3 { margin: 0; }
 
 .shake { animation: shake .4s ease-in-out 1; }
 @keyframes shake { 0%,100% { transform: translateX(0); } 20% { transform: translateX(-5px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(3px); } }
-
-/* Turn the paper around its bound edge while the loose corner folds over. */
-.page-shell::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  pointer-events: none;
-  background: linear-gradient(var(--fold-angle, 135deg), #c8b391 0%, #f5edda 42%, #e5d9bf 55%, #9b8061 100%);
-  filter: drop-shadow(0 6px 7px rgba(28, 27, 24, .5));
-  clip-path: var(--fold-start);
-  opacity: 0;
-}
-.page-shell[data-turn="next"] {
-  --turn-sign: -1;
-  --fold-angle: 135deg;
-  --fold-start: polygon(100% 100%, 100% 100%, 100% 100%);
-  --fold-end: polygon(100% 52%, 72% 100%, 61% 54%);
-  --paper-full: polygon(0 0, 100% 0, 100% 100%, 100% 100%, 0 100%);
-  --paper-folded: polygon(0 0, 100% 0, 100% 52%, 72% 100%, 0 100%);
-  transform-origin: 0 50%;
-}
-.page-shell[data-turn="previous"] {
-  --turn-sign: 1;
-  --fold-angle: 225deg;
-  --fold-start: polygon(0 100%, 0 100%, 0 100%);
-  --fold-end: polygon(0 52%, 28% 100%, 39% 54%);
-  --paper-full: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 100%);
-  --paper-folded: polygon(0 0, 100% 0, 100% 100%, 28% 100%, 0 52%);
-  transform-origin: 100% 50%;
-}
-.page-shell[data-turn][data-turn-phase="out"] { animation: turn-out 340ms cubic-bezier(.45,0,.75,.4) both; }
-.page-shell[data-turn][data-turn-phase="out"]::after { animation: fold-out 340ms ease-in both; }
-.page-shell[data-turn][data-turn-phase="in"] { animation: turn-in 380ms cubic-bezier(.15,.65,.25,1) both; }
-.page-shell[data-turn][data-turn-phase="in"]::after { animation: fold-in 380ms ease-out both; }
-@keyframes turn-out {
-  0% { transform: perspective(1600px) rotate(var(--sheet-tilt)) rotateY(0deg); clip-path: var(--paper-full); opacity: 1; }
-  65% { opacity: 1; }
-  100% { transform: perspective(1600px) rotate(var(--sheet-tilt)) rotateY(calc(var(--turn-sign) * 57deg)) scale(.98); clip-path: var(--paper-folded); opacity: 0; }
-}
-@keyframes turn-in {
-  from { transform: perspective(1600px) rotate(var(--sheet-tilt)) rotateY(calc(var(--turn-sign) * -32deg)) scale(.98); clip-path: var(--paper-folded); opacity: 0; }
-  to { transform: perspective(1600px) rotate(var(--sheet-tilt)) rotateY(0deg); clip-path: var(--paper-full); opacity: 1; }
-}
-@keyframes fold-out { from { clip-path: var(--fold-start); opacity: 1; } to { clip-path: var(--fold-end); opacity: 1; } }
-@keyframes fold-in { from { clip-path: var(--fold-end); opacity: 1; } to { clip-path: var(--fold-start); opacity: 1; } }
 
 @media (max-width: 767px) {
   .column-headings, .task-row { grid-template-columns: var(--margin) minmax(0,1fr) 56px; }

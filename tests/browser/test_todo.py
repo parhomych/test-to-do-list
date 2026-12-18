@@ -566,7 +566,8 @@ class ToDoListBrowserTests(unittest.TestCase):
         edit = self.page.get_by_label("Правка записи")
         edit.fill("Renamed")
         edit.press("Enter")
-        self.page.get_by_text("Renamed", exact=True).dblclick()
+        self.page.get_by_role("button", name="Править задачу: Renamed").click()
+        edit = self.page.get_by_label("Правка записи")
         edit.fill("Cancelled")
         edit.press("Escape")
         self.assertEqual(self.page.locator(".task-text").first.inner_text(), "Renamed")
@@ -595,14 +596,58 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.page.get_by_label("Новая задача").fill("Draft")
         old_date = self.page.locator("#selected-date").get_attribute("data-date")
         self.page.get_by_role("button", name="Следующий день").click()
-        self.assertEqual(self.page.locator(".page-shell").get_attribute("data-turn"), "next")
+        self.assertEqual(self.page.locator("main.page-shell:not(.curl-stock)").get_attribute("data-turn"), "next")
+        self.assertEqual(self.page.locator(".page-curl").count(), 1)
+        self.assertEqual(self.page.locator(".page-curl").get_attribute("aria-hidden"), "true")
+        self.assertEqual(self.page.locator("#task-input").count(), 1)
         self.wait_for_app_ready()
+        self.assertEqual(self.page.locator(".page-curl").count(), 0)
         self.assertNotEqual(self.page.locator("#selected-date").get_attribute("data-date"), old_date)
-        self.assertIsNone(self.page.locator(".page-shell").get_attribute("data-turn"))
+        self.assertIsNone(self.page.locator("main.page-shell:not(.curl-stock)").get_attribute("data-turn"))
         self.assertEqual(self.page.get_by_label("Новая задача").input_value(), "Draft")
         self.page.get_by_role("button", name="Предыдущий день").click()
+        self.assertEqual(self.page.locator("main.page-shell:not(.curl-stock)").get_attribute("data-turn"), "previous")
+        self.assertEqual(self.page.locator(".page-curl").count(), 1)
         self.wait_for_app_ready()
+        self.assertEqual(self.page.locator(".page-curl").count(), 0)
         self.assertEqual(self.page.locator("#selected-date").get_attribute("data-date"), old_date)
+
+    def test_reduced_motion_switches_days_without_curl_overlay(self):
+        old_date = self.page.locator("#selected-date").get_attribute("data-date")
+        self.page.get_by_role("button", name="Следующий день").click()
+        self.assertEqual(self.page.locator(".page-curl").count(), 0)
+        self.wait_for_app_ready()
+        self.assertNotEqual(self.page.locator("#selected-date").get_attribute("data-date"), old_date)
+        self.assertIsNone(self.page.locator("main.page-shell:not(.curl-stock)").get_attribute("data-turn"))
+
+    def test_click_anywhere_in_task_row_toggles_without_blocking_edit_or_remove(self):
+        self.wait_for_app_ready()
+        for text in ("Clicked task", "Second task"):
+            self.page.get_by_label("Новая задача").fill(text)
+            self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
+        row = self.page.locator(".task-row").first
+        checkbox = row.locator(".task-checkbox")
+        self.assertFalse(checkbox.is_checked())
+        row.locator(".task-number").click()
+        self.assertTrue(checkbox.is_checked())
+        row.locator(".task-time").click()
+        self.assertFalse(checkbox.is_checked())
+        row.locator(".task-text").click()
+        self.assertTrue(checkbox.is_checked())
+        row.locator(".edit-button").click()
+        self.assertEqual(row.locator(".task-checkbox").is_checked(), True)
+        edit = self.page.get_by_label("Правка записи")
+        edit.fill("Renamed task")
+        row.locator(".task-number").click()
+        self.page.wait_for_function(
+            "document.querySelector('.task-row .task-text').textContent === 'Renamed task'"
+        )
+        self.assertTrue(row.locator(".task-checkbox").is_checked())
+        row.locator(".remove-button").click()
+        self.page.wait_for_function("document.querySelectorAll('.task-row').length === 1")
+        self.assertEqual(self.page.locator(".task-text").all_inner_texts(), ["Second task"])
+        self.assertFalse(self.page.locator(".task-checkbox").is_checked())
+        self.assertEqual(self.page_errors, [])
 
     def test_cross_tab_update_keeps_inline_edit_draft(self):
         self.wait_for_app_ready()
@@ -673,6 +718,31 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.page.wait_for_function("document.activeElement.id === 'task-input'")
         self.assertEqual(self.page.evaluate("document.activeElement.id"), "task-input")
         self.assertEqual(self.page_errors, [])
+
+    def test_reference_fonts_are_loaded(self):
+        self.wait_for_app_ready()
+        self.page.evaluate("document.fonts.ready")
+        self.assertTrue(
+            self.page.evaluate(
+                "document.fonts.check('600 40px Oswald') && document.fonts.check('400 15px \"IBM Plex Mono\"')"
+            )
+        )
+        self.assertEqual(
+            self.page.locator(".document-name h2").evaluate(
+                "element => getComputedStyle(element).fontFamily.split(',')[0].replaceAll('\"', '').trim()"
+            ),
+            "Oswald",
+        )
+        self.assertEqual(
+            self.page.locator("#task-input").evaluate(
+                "element => getComputedStyle(element).fontFamily.split(',')[0].replaceAll('\"', '').trim()"
+            ),
+            "IBM Plex Mono",
+        )
+        self.assertFalse(
+            any("fonts.googleapis.com" in url or "fonts.gstatic.com" in url for url in self.requests),
+            "Fonts should be served locally.",
+        )
 
     def test_layout_has_no_horizontal_overflow_at_mobile_and_desktop_widths(self):
         for width in (360, 1280):

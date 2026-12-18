@@ -1,6 +1,7 @@
 import { countRemaining, createTask } from './tasks.mjs';
 import { addDays, formatDateLabel, getLocalDateKey } from './dates.mjs';
 import { changeDay, openDayStore, readDay } from './day-storage.mjs';
+import { preparePageTurn } from './page-turn.js';
 
 const $ = (selector) => document.querySelector(selector);
 const form = $('#task-form');
@@ -81,7 +82,6 @@ function makeTaskRow(task) {
   check.setAttribute('aria-hidden', 'true');
   check.innerHTML = '<path class="check-box" d="M2.6 3.1C7.2 2.5 14.8 2.7 19.3 3.3c.5 4.7.1 11.4-.5 15.4-5.5.6-12 .3-15.7-.3C2.3 13.6 2.4 8 2.6 3.1Z"/><path class="check-tick" d="M4.8 11.6 9.1 15.9 17.6 5.4" pathLength="1"/>';
   const text = makeElement('span', 'task-text');
-  text.title = 'Двойной клик — правка';
   label.append(checkbox, check, text);
 
   const stamp = makeElement('span', 'task-stamp', 'Выполнено');
@@ -294,7 +294,11 @@ function startEdit(row) {
   text.hidden = true;
   text.after(field);
   editing = { task, field, text, row };
-  field.addEventListener('blur', () => finishEdit(false, false), { once: true });
+  field.addEventListener('blur', () => {
+    if (!editing || editing.field !== field) return;
+    suppressRowClick = true;
+    finishEdit(false, false);
+  }, { once: true });
   field.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' || event.key === 'Escape') {
       event.preventDefault();
@@ -339,30 +343,22 @@ async function refreshSelectedDate() {
   render({ animate: true });
 }
 
-async function turnPhase(phase) {
-  sheet.dataset.turnPhase = phase;
-  // Flush style so the CSS animation starts before awaiting its completion.
-  getComputedStyle(sheet).animationName;
-  await Promise.allSettled(sheet.getAnimations().map((animation) => animation.finished));
-}
-
 async function navigate(dateKey, button) {
   if (turning || loading) return;
   if (dateKey === selectedDate) { render(); return; }
   if (editing) finishEdit(false, false);
+  const direction = dateKey > selectedDate ? 'next' : 'previous';
+  const turn = motion.matches ? null : preparePageTurn(sheet, direction);
   turning = true;
   document.documentElement.dataset.appReady = 'false';
+  if (turn) sheet.dataset.turn = direction;
   render();
   try {
-    if (!motion.matches) {
-      sheet.dataset.turn = dateKey > selectedDate ? 'next' : 'previous';
-      await turnPhase('out');
-    }
     await loadDate(dateKey);
-    if (!motion.matches) await turnPhase('in');
+    if (turn) await turn.play();
   } finally {
+    turn?.dispose();
     delete sheet.dataset.turn;
-    delete sheet.dataset.turnPhase;
     turning = false;
     render();
     document.documentElement.dataset.appReady = 'true';
@@ -378,17 +374,23 @@ list.addEventListener('change', (event) => {
     checkbox.checked ? 'Задача отмечена выполненной и сохранена.' : 'Задача снова активна и сохранена.', checkbox.dataset.taskId);
 });
 
+let suppressRowClick = false;
+list.addEventListener('pointerdown', () => { suppressRowClick = false; }, true);
 list.addEventListener('click', (event) => {
+  if (loading || turning) return;
+  const row = event.target.closest('.task-row');
+  if (!row) return;
   const button = event.target.closest('button[data-task-id]');
-  if (!button || loading || turning) return;
-  if (button.matches('.edit-button')) { startEdit(button.closest('.task-row')); return; }
-  const index = [...list.children].indexOf(button.closest('.task-row'));
-  void mutate({ type: 'remove', id: button.dataset.taskId }, 'Задача удалена и список сохранён.');
-  focusCheckbox(null, index);
-});
-
-list.addEventListener('dblclick', (event) => {
-  if (event.target.matches('.task-text')) startEdit(event.target.closest('.task-row'));
+  if (button) {
+    suppressRowClick = false;
+    if (button.matches('.edit-button')) { startEdit(row); return; }
+    const index = [...list.children].indexOf(row);
+    void mutate({ type: 'remove', id: button.dataset.taskId }, 'Задача удалена и список сохранён.');
+    focusCheckbox(null, index);
+    return;
+  }
+  if (suppressRowClick) { suppressRowClick = false; return; }
+  if (!event.target.closest('input, .task-actions')) row.querySelector('.task-checkbox').click();
 });
 
 for (const button of filterButtons) button.addEventListener('click', () => {
