@@ -12,3 +12,12 @@ venv/
 Thumbs.db
 *.tmp
 *.swp
+
+# Local design reference and AI-assistant artifacts (not part of the project)
+/reference/
+/.opencode/
+/.specify/
+/.superpowers/
+/docs/superpowers/
+/specs/
+/.ignore
