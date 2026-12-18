@@ -1,5 +1,5 @@
 import { countRemaining, createTask } from './tasks.mjs';
-import { addDays, formatDateLabel, getLocalDateKey } from './dates.mjs';
+import { addDays, formatDateLabel, getLocalDateKey, parseDateKey } from './dates.mjs';
 import { changeDay, openDayStore, readDay } from './day-storage.mjs';
 import { preparePageTurn } from './page-turn.js';
 
@@ -29,8 +29,33 @@ const warningCopy = {
   'storage-unavailable': 'Изменения доступны только на этой странице и могут пропасть после перезагрузки.',
 };
 
+const SELECTED_DATE_KEY = 'todo-list:selected-date';
+
+function readSavedDate() {
+  try {
+    const value = localStorage.getItem(SELECTED_DATE_KEY);
+    if (!value) return null;
+    parseDateKey(value);
+    if (value === getLocalDateKey()) {
+      localStorage.removeItem(SELECTED_DATE_KEY);
+      return null;
+    }
+    return value;
+  } catch {
+    try { localStorage.removeItem(SELECTED_DATE_KEY); } catch { /* storage blocked */ }
+    return null;
+  }
+}
+
+function saveSelectedDate(dateKey) {
+  try {
+    if (dateKey === getLocalDateKey()) localStorage.removeItem(SELECTED_DATE_KEY);
+    else localStorage.setItem(SELECTED_DATE_KEY, dateKey);
+  } catch { /* storage blocked: reload falls back to today */ }
+}
+
 let store;
-let selectedDate = getLocalDateKey();
+let selectedDate = readSavedDate() || getLocalDateKey();
 let tasks = [];
 let filter = 'all';
 let editing = null;
@@ -349,6 +374,7 @@ async function navigate(dateKey, button) {
   if (editing) finishEdit(false, false);
   const direction = dateKey > selectedDate ? 'next' : 'previous';
   const turn = motion.matches ? null : preparePageTurn(sheet, direction);
+  saveSelectedDate(dateKey);
   turning = true;
   document.documentElement.dataset.appReady = 'false';
   if (turn) sheet.dataset.turn = direction;

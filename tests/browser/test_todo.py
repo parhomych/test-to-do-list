@@ -326,6 +326,48 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.assertEqual(self.page.get_by_role("listitem").count(), 1)
         self.assertTrue(self.page.get_by_role("checkbox", name="Tomorrow only").is_checked() is False)
 
+    def test_selected_day_survives_reload_until_returning_to_today(self):
+        self.open_at("2026-12-18T12:00:00Z")
+        self.wait_for_app_ready()
+        today = self.page.locator("#selected-date").get_attribute("data-date")
+        self.page.get_by_role("button", name="Следующий день").click()
+        self.wait_for_app_ready()
+        tomorrow = self.page.locator("#selected-date").get_attribute("data-date")
+        self.assertEqual(tomorrow, "2026-12-19")
+        self.page.get_by_label("Новая задача").fill("Remembered day")
+        self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
+        self.page.wait_for_function(
+            "document.querySelector('#status-message').textContent.includes('добавлена')"
+        )
+
+        self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+        self.assertEqual(self.page.locator("#selected-date").get_attribute("data-date"), tomorrow)
+        self.assertEqual(self.page.locator("#today-marker").text_content(), "План на день")
+        self.assertEqual(self.page.locator(".task-text").all_inner_texts(), ["Remembered day"])
+
+        self.page.get_by_role("button", name="Следующий день").click()
+        self.wait_for_app_ready()
+        self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+        self.assertEqual(self.page.locator("#selected-date").get_attribute("data-date"), "2026-12-20")
+
+        self.page.get_by_role("button", name="Сегодня").click()
+        self.wait_for_app_ready()
+        self.assertEqual(self.page.locator("#selected-date").get_attribute("data-date"), today)
+        self.assertIsNone(self.page.evaluate("localStorage.getItem('todo-list:selected-date')"))
+        self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+        self.assertEqual(self.page.locator("#selected-date").get_attribute("data-date"), today)
+        self.assertEqual(self.page.locator("#today-marker").text_content(), "Сегодня")
+
+    def test_invalid_remembered_day_falls_back_to_today(self):
+        self.page.evaluate("localStorage.setItem('todo-list:selected-date', '2026-02-30')")
+        self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+        self.assertEqual(self.page.locator("#today-marker").text_content(), "Сегодня")
+        self.assertIsNone(self.page.evaluate("localStorage.getItem('todo-list:selected-date')"))
+
     def test_calendar_navigation_preserves_task_draft_across_boundaries(self):
         self.open_at("2026-12-31T23:30:00Z")
         self.wait_for_app_ready()
@@ -587,6 +629,10 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.wait_for_app_ready()
         self.assertTrue(self.page.get_by_role("checkbox", name="Tomorrow").is_checked())
         self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+        self.assertEqual(self.page.locator("#selected-date").get_attribute("data-date"), "2026-12-19")
+        self.assertEqual(self.page.locator(".task-text").all_inner_texts(), ["Tomorrow"])
+        self.page.get_by_role("button", name="Предыдущий день").click()
         self.wait_for_app_ready()
         self.assertEqual(self.page.locator(".task-text").all_inner_texts(), ["Second"])
 
