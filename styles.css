@@ -88,6 +88,8 @@ p, h1, h2, h3 { margin: 0; }
   inset: 0;
   z-index: -1;
   background: linear-gradient(90deg, transparent var(--margin), rgba(178,58,43,.75) var(--margin), rgba(178,58,43,.75) calc(var(--margin) + 1px), transparent calc(var(--margin) + 1px), transparent calc(var(--margin) + 3px), rgba(178,58,43,.25) calc(var(--margin) + 3px), rgba(178,58,43,.25) calc(var(--margin) + 4px), transparent calc(var(--margin) + 4px));
+  /* Keep the 1px margin rules antialiased when the sheet is slightly tilted. */
+  transform: translateZ(0);
   pointer-events: none;
 }
 .paper-band { display: grid; grid-template-columns: var(--margin) minmax(0,1fr); }
