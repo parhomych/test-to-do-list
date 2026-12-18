@@ -79,6 +79,13 @@ class ToDoListBrowserTests(unittest.TestCase):
         )
         self.assertEqual(self.page.get_by_role("status").count(), 1)
 
+    def test_navigation_has_today_between_previous_and_next_without_date_picker(self):
+        self.wait_for_app_ready()
+        controls = self.page.locator(".navigation-controls button")
+        self.assertEqual(controls.all_inner_texts(), ["Предыдущий день", "Сегодня", "Следующий день"])
+        self.assertEqual(self.page.locator("#date-form").count(), 0)
+        self.assertEqual(self.page.get_by_label("Выбрать дату").count(), 0)
+
     def test_new_day_store_contains_v1_days_and_meta_object_stores(self):
         self.wait_for_app_ready()
         schema = self.page.evaluate("""() => new Promise((resolve, reject) => {
@@ -110,12 +117,10 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.wait_for_app_ready()
         self.page.get_by_label("Новая задача").fill("Session only")
         self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
-        self.page.get_by_label("Выбрать дату").fill("2026-12-19")
-        self.page.get_by_role("button", name="Открыть дату").click()
+        self.page.get_by_role("button", name="Следующий день").click()
         self.page.get_by_label("Новая задача").fill("Tomorrow session")
         self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
-        self.page.get_by_label("Выбрать дату").fill("2026-12-18")
-        self.page.get_by_role("button", name="Открыть дату").click()
+        self.page.get_by_role("button", name="Предыдущий день").click()
         self.assertEqual(self.page.get_by_role("listitem").count(), 1)
         self.assertIn("Session only", self.page.get_by_role("listitem").inner_text())
         self.assertIn("перезагруз", self.page.locator("#storage-note").inner_text().lower())
@@ -137,16 +142,15 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate("""() => new Promise(resolve => { const r=indexedDB.open('todo-list'); r.onsuccess=()=>{const tx=r.result.transaction('days');const q=tx.objectStore('days').get(document.querySelector('#selected-date').dataset.date);q.onsuccess=()=>resolve(q.result.tasks.map(t=>t.text).sort())}; })"""), ["Tab one", "Tab two"])
 
     def test_corrupt_day_is_preserved_while_other_dates_remain_editable(self):
+        self.open_at("2026-12-18T12:00:00Z")
+        self.wait_for_app_ready()
         self.page.evaluate("""() => new Promise(resolve => {const r=indexedDB.open('todo-list');r.onsuccess=()=>{const tx=r.result.transaction('days','readwrite');tx.objectStore('days').put({date:'2026-12-19',tasks:[{id:'bad',text:'',completed:false}]});tx.oncomplete=resolve}})""")
-        date = self.page.get_by_label("Выбрать дату")
-        date.fill("2026-12-19")
-        self.page.get_by_role("button", name="Открыть дату").click()
+        self.page.get_by_role("button", name="Следующий день").click()
         self.wait_for_app_ready()
         self.assertIn("Не удалось прочитать", self.page.locator("#storage-note").inner_text())
         self.page.get_by_label("Новая задача").fill("Repair in memory")
         self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
-        date.fill("2026-12-20")
-        self.page.get_by_role("button", name="Открыть дату").click()
+        self.page.get_by_role("button", name="Следующий день").click()
         self.wait_for_app_ready()
         self.page.get_by_label("Новая задача").fill("Other date works")
         self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
@@ -161,13 +165,12 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
         self.page.get_by_label("Новая задача").fill("Today second")
         self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
-        date_input = self.page.get_by_label("Выбрать дату")
-        date_input.fill("2026-12-19")
-        self.page.get_by_role("button", name="Открыть дату").click()
+        self.page.get_by_role("button", name="Следующий день").click()
+        self.wait_for_app_ready()
         self.page.get_by_label("Новая задача").fill("Tomorrow only")
         self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
-        date_input.fill("2026-12-18")
-        self.page.get_by_role("button", name="Открыть дату").click()
+        self.page.get_by_role("button", name="Предыдущий день").click()
+        self.wait_for_app_ready()
         self.assertEqual(
             [row.inner_text() for row in self.page.get_by_role("listitem").all()],
             ["Today first\n×", "Today second\n×"],
@@ -181,30 +184,30 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.page.reload(wait_until="domcontentloaded")
         self.wait_for_app_ready()
         self.assertEqual(self.page.get_by_role("listitem").count(), 1)
-        self.page.get_by_label("Выбрать дату").fill("2026-12-19")
-        self.page.get_by_role("button", name="Открыть дату").click()
+        self.page.get_by_role("button", name="Следующий день").click()
+        self.wait_for_app_ready()
         self.assertEqual(self.page.get_by_role("listitem").count(), 1)
         self.assertTrue(self.page.get_by_role("checkbox", name="Tomorrow only").is_checked() is False)
 
-    def test_calendar_navigation_preserves_task_draft_and_validates_dates(self):
+    def test_calendar_navigation_preserves_task_draft_across_boundaries(self):
         self.open_at("2026-12-31T23:30:00Z")
+        self.wait_for_app_ready()
         self.page.get_by_role("button", name="Следующий день").click()
         self.assertIn("1 января 2027 г.", self.page.locator("#selected-date").inner_text())
+
+        self.open_at("2028-02-28T12:00:00Z")
+        self.wait_for_app_ready()
         task_input = self.page.get_by_label("Новая задача")
         task_input.fill("Draft survives navigation")
-        self.page.get_by_role("button", name="Предыдущий день").click()
-        self.assertEqual(task_input.input_value(), "Draft survives navigation")
-        self.page.get_by_label("Выбрать дату").fill("2028-02-29")
-        self.page.get_by_role("button", name="Открыть дату").click()
+        self.page.get_by_role("button", name="Следующий день").click()
         self.assertIn("29 февраля 2028 г.", self.page.locator("#selected-date").inner_text())
-        self.page.get_by_label("Выбрать дату").fill("2027-02-29")
-        task_input.fill("Preserve on invalid date")
-        self.page.get_by_role("button", name="Открыть дату").click()
-        self.page.wait_for_function("document.querySelector('#status-message').textContent.includes('Выберите')")
-        self.assertIn("Выберите корректную дату.", self.page.get_by_role("status").inner_text())
-        self.assertEqual(task_input.input_value(), "Preserve on invalid date")
+        self.assertEqual(task_input.input_value(), "Draft survives navigation")
+        self.page.get_by_role("button", name="Следующий день").click()
+        self.assertIn("1 марта 2028 г.", self.page.locator("#selected-date").inner_text())
+        self.page.get_by_role("button", name="Предыдущий день").click()
         self.assertIn("29 февраля 2028 г.", self.page.locator("#selected-date").inner_text())
         self.page.get_by_role("button", name="Сегодня").click()
+        self.assertIn("28 февраля 2028 г.", self.page.locator("#selected-date").inner_text())
         self.assertIn("Сегодня", self.page.locator("#today-marker").inner_text())
 
     def test_valid_form_submission_trims_and_clears_the_input(self):
@@ -422,10 +425,9 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.assertEqual(self.page.locator("#remaining-count").inner_text(), "8")
 
     def test_keyboard_only_flow_creates_completes_and_removes_with_visible_focus(self):
-        self.page.keyboard.press("Tab")
-        self.assertEqual(
-            self.page.evaluate("document.activeElement.id"), "task-input"
-        )
+        for expected_id in ("previous-day", "today-button", "next-day", "task-input"):
+            self.page.keyboard.press("Tab")
+            self.assertEqual(self.page.evaluate("document.activeElement.id"), expected_id)
         self.assertNotEqual(
             self.page.locator("#task-input").evaluate("element => getComputedStyle(element).outlineStyle"),
             "none",
@@ -464,6 +466,7 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.page.keyboard.press("Enter")
 
         self.assertEqual(self.page.get_by_role("listitem").count(), 0)
+        self.page.wait_for_function("document.activeElement.id === 'task-input'")
         self.assertEqual(self.page.evaluate("document.activeElement.id"), "task-input")
         self.assertEqual(self.page_errors, [])
 
