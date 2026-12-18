@@ -106,7 +106,10 @@ function applyChange(tasks, change) {
     const task = normalizeTaskArray([change.task])[0];
     return tasks.some((item) => item.id === task.id) ? tasks : [...tasks, task];
   }
-  if (change.type === 'clear-completed') return tasks.filter((task) => !task.completed);
+  if (change.type === 'clear-completed') {
+    if (!tasks.some((task) => task.completed)) return tasks;
+    return tasks.filter((task) => !task.completed);
+  }
   const index = tasks.findIndex((item) => item.id === change.id);
   if (index < 0) return tasks;
   if (change.type === 'remove') return tasks.filter((item) => item.id !== change.id);

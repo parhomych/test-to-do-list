@@ -21,7 +21,7 @@ class ToDoListBrowserTests(unittest.TestCase):
         cls.playwright.stop()
 
     def setUp(self):
-        self.context = self.browser.new_context()
+        self.context = self.browser.new_context(reduced_motion="reduce")
         self.page = self.context.new_page()
         self.page_errors = []
         self.requests = []
@@ -37,7 +37,7 @@ class ToDoListBrowserTests(unittest.TestCase):
     def open_at(self, instant, timezone_id="UTC"):
         """Open a page with a deterministic local clock and timezone."""
         self.context.close()
-        self.context = self.browser.new_context(timezone_id=timezone_id)
+        self.context = self.browser.new_context(timezone_id=timezone_id, reduced_motion="reduce")
         self.page = self.context.new_page()
         self.page_errors = []
         self.requests = []
@@ -83,7 +83,7 @@ class ToDoListBrowserTests(unittest.TestCase):
     def test_navigation_has_today_between_previous_and_next_without_date_picker(self):
         self.wait_for_app_ready()
         controls = self.page.locator(".navigation-controls button")
-        self.assertEqual(controls.all_inner_texts(), ["Предыдущий день", "Сегодня", "Следующий день"])
+        self.assertEqual(controls.all_text_contents(), ["Предыдущий день", "Сегодня", "Следующий день"])
         self.assertEqual(self.page.locator("#date-form").count(), 0)
         self.assertEqual(self.page.get_by_label("Выбрать дату").count(), 0)
 
@@ -309,8 +309,8 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.page.get_by_role("button", name="Предыдущий день").click()
         self.wait_for_app_ready()
         self.assertEqual(
-            [row.inner_text() for row in self.page.get_by_role("listitem").all()],
-            ["Today first\n×", "Today second\n×"],
+            self.page.locator(".task-text").all_inner_texts(),
+            ["Today first", "Today second"],
         )
         self.page.get_by_role("checkbox", name="Today first").check()
         self.page.get_by_role("button", name="Удалить задачу: Today second").click()
@@ -330,21 +330,21 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.open_at("2026-12-31T23:30:00Z")
         self.wait_for_app_ready()
         self.page.get_by_role("button", name="Следующий день").click()
-        self.assertIn("1 января 2027 г.", self.page.locator("#selected-date").inner_text())
+        self.assertIn("1 января 2027 г.", self.page.locator("#selected-date").text_content())
 
         self.open_at("2028-02-28T12:00:00Z")
         self.wait_for_app_ready()
         task_input = self.page.get_by_label("Новая задача")
         task_input.fill("Draft survives navigation")
         self.page.get_by_role("button", name="Следующий день").click()
-        self.assertIn("29 февраля 2028 г.", self.page.locator("#selected-date").inner_text())
+        self.assertIn("29 февраля 2028 г.", self.page.locator("#selected-date").text_content())
         self.assertEqual(task_input.input_value(), "Draft survives navigation")
         self.page.get_by_role("button", name="Следующий день").click()
-        self.assertIn("1 марта 2028 г.", self.page.locator("#selected-date").inner_text())
+        self.assertIn("1 марта 2028 г.", self.page.locator("#selected-date").text_content())
         self.page.get_by_role("button", name="Предыдущий день").click()
-        self.assertIn("29 февраля 2028 г.", self.page.locator("#selected-date").inner_text())
+        self.assertIn("29 февраля 2028 г.", self.page.locator("#selected-date").text_content())
         self.page.get_by_role("button", name="Сегодня").click()
-        self.assertIn("28 февраля 2028 г.", self.page.locator("#selected-date").inner_text())
+        self.assertIn("28 февраля 2028 г.", self.page.locator("#selected-date").text_content())
         self.assertIn("Сегодня", self.page.locator("#today-marker").inner_text())
 
     def test_success_status_waits_for_storage_transaction(self):
@@ -382,7 +382,7 @@ class ToDoListBrowserTests(unittest.TestCase):
             "document.querySelector('#status-message').textContent.length > 0"
         )
         self.assertIn("задач", self.page.get_by_role("status").inner_text().lower())
-        self.assertIn("Введите название", self.page.locator("#task-hint").inner_text())
+        self.assertIn("Введите название", self.page.locator("#task-hint").text_content())
         task_input.fill(" \t\n ")
         submit.click()
         self.page.wait_for_function(
@@ -555,7 +555,75 @@ class ToDoListBrowserTests(unittest.TestCase):
         self.assertTrue(self.page.get_by_role("checkbox", name="Задача 7").is_checked())
         self.assertEqual(self.page.locator("#remaining-count").inner_text(), "8")
 
+    def test_reference_edit_filters_and_clear_completed_persist_by_day(self):
+        self.open_at("2026-12-18T12:34:00Z")
+        self.wait_for_app_ready()
+        for text in ("First", "Second"):
+            self.page.get_by_label("Новая задача").fill(text)
+            self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
+        self.assertEqual(self.page.locator(".task-time").first.inner_text(), "12:34")
+        self.page.get_by_role("button", name="Править задачу: First").click()
+        edit = self.page.get_by_label("Правка записи")
+        edit.fill("Renamed")
+        edit.press("Enter")
+        self.page.get_by_text("Renamed", exact=True).dblclick()
+        edit.fill("Cancelled")
+        edit.press("Escape")
+        self.assertEqual(self.page.locator(".task-text").first.inner_text(), "Renamed")
+        self.page.get_by_role("checkbox", name="Renamed").check()
+        self.page.locator('[data-filter="done"]').click()
+        self.assertEqual(self.page.locator(".task-text").all_inner_texts(), ["Renamed"])
+        self.page.get_by_role("button", name="Следующий день").click()
+        self.wait_for_app_ready()
+        self.page.get_by_label("Новая задача").fill("Tomorrow")
+        self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
+        self.page.get_by_role("checkbox", name="Tomorrow").check()
+        self.page.get_by_role("button", name="Предыдущий день").click()
+        self.wait_for_app_ready()
+        self.page.locator("#clear-completed").click()
+        self.assertEqual(self.page.locator(".task-text").all_inner_texts(), ["Second"])
+        self.page.get_by_role("button", name="Следующий день").click()
+        self.wait_for_app_ready()
+        self.assertTrue(self.page.get_by_role("checkbox", name="Tomorrow").is_checked())
+        self.page.reload(wait_until="domcontentloaded")
+        self.wait_for_app_ready()
+        self.assertEqual(self.page.locator(".task-text").all_inner_texts(), ["Second"])
+
+    def test_page_turn_animation_and_draft(self):
+        self.page.emulate_media(reduced_motion="no-preference")
+        self.wait_for_app_ready()
+        self.page.get_by_label("Новая задача").fill("Draft")
+        old_date = self.page.locator("#selected-date").get_attribute("data-date")
+        self.page.get_by_role("button", name="Следующий день").click()
+        self.assertEqual(self.page.locator(".page-shell").get_attribute("data-turn"), "next")
+        self.wait_for_app_ready()
+        self.assertNotEqual(self.page.locator("#selected-date").get_attribute("data-date"), old_date)
+        self.assertIsNone(self.page.locator(".page-shell").get_attribute("data-turn"))
+        self.assertEqual(self.page.get_by_label("Новая задача").input_value(), "Draft")
+        self.page.get_by_role("button", name="Предыдущий день").click()
+        self.wait_for_app_ready()
+        self.assertEqual(self.page.locator("#selected-date").get_attribute("data-date"), old_date)
+
+    def test_cross_tab_update_keeps_inline_edit_draft(self):
+        self.wait_for_app_ready()
+        self.page.get_by_label("Новая задача").fill("Original")
+        self.page.get_by_role("button", name="Добавить задачу", exact=True).click()
+        self.page.wait_for_function("document.querySelector('#status-message').textContent.includes('добавлена')")
+        second = self.new_shared_page()
+        self.wait_for_app_ready(second)
+        self.page.get_by_role("button", name="Править задачу: Original").click()
+        edit = self.page.get_by_label("Правка записи")
+        edit.fill("Draft edit")
+        second.get_by_label("Новая задача").fill("Other tab")
+        second.get_by_role("button", name="Добавить задачу", exact=True).click()
+        second.wait_for_function("document.querySelector('#status-message').textContent.includes('добавлена')")
+        self.assertEqual(edit.input_value(), "Draft edit")
+        edit.press("Enter")
+        self.page.get_by_text("Other tab", exact=True).wait_for()
+        self.assertEqual(self.page.locator(".task-text").all_inner_texts(), ["Draft edit", "Other tab"])
+
     def test_keyboard_only_flow_creates_completes_and_removes_with_visible_focus(self):
+        self.wait_for_app_ready()
         for expected_id in ("previous-day", "today-button", "next-day", "task-input"):
             self.page.keyboard.press("Tab")
             self.assertEqual(self.page.evaluate("document.activeElement.id"), expected_id)
@@ -585,6 +653,11 @@ class ToDoListBrowserTests(unittest.TestCase):
         )
         self.page.keyboard.press("Space")
         self.assertTrue(self.page.get_by_role("checkbox", name="Закрыть окно").is_checked())
+        self.page.keyboard.press("Tab")
+        self.assertEqual(
+            self.page.evaluate("document.activeElement.getAttribute('aria-label')"),
+            "Править задачу: Закрыть окно",
+        )
         self.page.keyboard.press("Tab")
         self.assertEqual(
             self.page.evaluate("document.activeElement.getAttribute('aria-label')"),

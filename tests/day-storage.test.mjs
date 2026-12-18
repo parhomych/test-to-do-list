@@ -4,6 +4,7 @@ import { changeDay, MIGRATION_KEY, openDayStore, normalizeDayRecord, readDay } f
 
 function createMemoryDatabase(initial = {}) {
   const records = new Map(Object.entries(initial));
+  let writes = 0;
   let activeTx;
   const objectStore = {
     get(key) {
@@ -16,8 +17,8 @@ function createMemoryDatabase(initial = {}) {
       });
       return request;
     },
-    put(record) { if (!activeTx?.aborted) records.set(record.date, structuredClone(record)); },
-    delete(key) { if (!activeTx?.aborted) records.delete(key); },
+    put(record) { if (!activeTx?.aborted) { writes += 1; records.set(record.date, structuredClone(record)); } },
+    delete(key) { if (!activeTx?.aborted) { writes += 1; records.delete(key); } },
   };
   const db = {
     records,
@@ -34,6 +35,7 @@ function createMemoryDatabase(initial = {}) {
       return tx;
     },
   };
+  db.writes = () => writes;
   return db;
 }
 
@@ -142,6 +144,20 @@ test('changeDay clears completed tasks, preserves active order, and deletes empt
   });
   assert.deepEqual(await changeDay(db, '2026-12-19', { type: 'clear-completed' }), { tasks: [], warning: null });
   assert.equal(db.records.has('2026-12-19'), false);
+});
+
+test('changeDay clear-completed preserves no-op semantics for active and missing days', async () => {
+  const db = createMemoryDatabase({
+    '2026-12-18': { date: '2026-12-18', tasks: [{ id: 'active', text: 'Active', completed: false }] },
+  });
+  assert.deepEqual(await changeDay(db, '2026-12-18', { type: 'clear-completed' }), {
+    tasks: [{ id: 'active', text: 'Active', completed: false }], warning: null,
+  });
+  assert.deepEqual(await changeDay(db, '2026-12-19', { type: 'clear-completed' }), {
+    tasks: [], warning: null,
+  });
+  assert.equal(db.records.has('2026-12-19'), false);
+  assert.equal(db.writes(), 0);
 });
 
 test('openDayStore rechecks the day store before migration commit', async () => {
