@@ -43,5 +43,6 @@ $env:PYTHONIOENCODING='utf-8'; python tests/browser/test_todo.py
 - `tests/` — модульные (`*.test.mjs`) и браузерные (`tests/browser/test_todo.py`) тесты.
 - `specs/` — спецификации функций.
 - `assets/fonts/` — шрифты и их лицензии.
+- `assets/images/` — текстуры бумаги и рабочего стола.
 
 Ветка `master` содержит базовую версию списка задач; эта ветка — редизайн по референсу.

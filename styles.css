@@ -45,7 +45,7 @@ body {
   margin: 0;
   padding: 40px 24px;
   background: var(--desk);
-  background-image: radial-gradient(ellipse at 50% 28%, rgba(0,0,0,.12) 0%, rgba(0,0,0,.5) 62%, rgba(0,0,0,.82) 100%), url("reference/src/assets/desk.jpg");
+  background-image: radial-gradient(ellipse at 50% 28%, rgba(0,0,0,.12) 0%, rgba(0,0,0,.5) 62%, rgba(0,0,0,.82) 100%), url("assets/images/desk.jpg");
   background-size: cover;
   background-position: center;
   background-attachment: fixed;
@@ -76,7 +76,7 @@ p, h1, h2, h3 { margin: 0; }
   position: absolute;
   inset: 0;
   z-index: -2;
-  background: url("reference/src/assets/paper.jpg") center / cover;
+  background: url("assets/images/paper.jpg") center / cover;
   opacity: .45;
   mix-blend-mode: multiply;
   pointer-events: none;
